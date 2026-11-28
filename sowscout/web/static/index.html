@@ -9,23 +9,24 @@
 <body>
 <header class="topbar">
   <div class="wrap">
-    <div class="brand"><b>SoWScout</b><span>source-of-wealth verification console</span></div>
+    <a class="brand" href="#new"><span class="brand-mark" aria-hidden="true"></span><b>SoWScout</b></a>
     <nav class="tabs" aria-label="Sections">
-      <a href="#new">New run</a>
-      <a href="#control">Control</a>
-      <a href="#results">Results</a>
-      <a href="#history">History</a>
-      <a href="#ask">Ask</a>
-      <a href="#models">Models &amp; data</a>
-      <a href="#tools">Tools</a>
-      <a href="#files">Prompts &amp; playbooks</a>
-      <a href="#eval">Evaluation</a>
-      <a href="#connection">Model connection</a>
+      <a href="#new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-6v-6h-4v6H4z"/></svg>Start</a>
+      <a href="#control"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V12h4v7M10 19V5h4v14M16 19V9h4v10"/></svg>Progress</a>
+      <a href="#results"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg>Report</a>
+      <a href="#history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4m0 4h4M4 8a8 8 0 1 1-1 7M12 7v5l3 2"/></svg>History</a>
+      <a href="#ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H9l-5 4zM8 9h8M8 12h5"/></svg>Ask</a>
     </nav>
+    <a href="#new" class="new-case-link">+ Start a case</a>
     <div class="runchip" id="runchip"></div>
+    <details class="workspace-menu"><summary>Settings</summary><nav aria-label="Settings and utilities">
+      <a href="#connection">Model connection</a><a href="#models">Models &amp; data</a><a href="#tools">Tools</a>
+      <a href="#files">Prompts &amp; playbooks</a><a href="#eval">Evaluation</a>
+    </nav></details>
   </div>
 </header>
 <main class="wrap" id="main">
+  <nav id="journey" class="journey" aria-label="Verification journey" hidden></nav>
   <section class="view" id="view-new" hidden></section>
   <section class="view" id="view-control" hidden></section>
   <section class="view" id="view-results" hidden></section>
