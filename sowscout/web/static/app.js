@@ -26,6 +26,13 @@ function fill(el, ...kids) {
   el.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
   return el;
 }
+function uiIcon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "ui-icon");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", name === "sample" ? "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6" : "M12 16V4 M8 8l4-4 4 4 M4 16v4h16v-4");
+  svg.appendChild(path); return svg;
+}
 
 async function api(method, path, body) {
   const opt = { method, headers: {} };
@@ -51,7 +58,7 @@ const store = {
 const fmtNum = (n) => (n === null || n === undefined ? "–" : Number(n).toLocaleString());
 const fmtCost = (n) => "$" + Number(n || 0).toFixed(4);
 const pretty = (o) => JSON.stringify(o, null, 2);
-const VERDICT_LABEL = { supported: "Supported", unresolved: "Unresolved", potential_red_flag: "Potential red flag" };
+const VERDICT_LABEL = { supported: "Supported", unresolved: "Needs more information", potential_red_flag: "Potential discrepancy" };
 const verdictPill = (v) => h("span", { class: "v " + v, text: VERDICT_LABEL[v] || v });
 const statusPill = (s) => h("span", { class: "pill " + s, text: { waiting: "waiting for you", interrupted: "interrupted" }[s] || s });
 const PHASES = [["intake", "Intake"], ["extract_claims", "Extract claims"], ["plan", "Plan"], ["verify", "Verify"],
@@ -143,11 +150,11 @@ function markdown(src) {
 const S = {
   config: null, runId: store.get("runId", null), run: null, events: [], evNext: 0,
   evFilter: store.get("evFilter", "all"), autoscroll: true, pendingId: null, uploads: [],
-  built: {}, resultsTab: "memo", verdictFilter: "", file: null, fileDirty: false,
+  built: {}, resultsTab: "overview", verdictFilter: "", file: null, fileDirty: false, stageSelection: null, segmentProgress: {},
 };
 
 function setRun(id) {
-  if (S.runId !== id) { S.events = []; S.evNext = 0; S.pendingId = null; S.run = null; const f = $("#feed"); if (f) fill(f); }
+  if (S.runId !== id) { S.events = []; S.evNext = 0; S.pendingId = null; S.run = null; S.stageSelection = null; S.segmentProgress = {}; const f = $("#feed"); if (f) fill(f); }
   S.runId = id;
   store.set("runId", id);
 }
@@ -162,6 +169,7 @@ function route() {
   const build = { new: buildNew, control: buildControl, results: buildResults, history: buildHistory, ask: buildAsk, models: buildModels, tools: buildTools,
     files: buildFiles, eval: buildEval, connection: buildConnection }[view];
   if (!S.built[view]) { build(); S.built[view] = true; }
+  renderJourney(view);
   if (view === "control") { redrawFeed(); renderControl([]); }
   if (view === "results") renderResults(true);
   if (view === "history") refreshHistory();
@@ -169,6 +177,19 @@ function route() {
   document.body.classList.toggle("ask-mode", view === "ask");
   if (view === "ask") sizeAsk();
   if (view === "models") refreshModels(false);
+}
+
+function renderJourney(view) {
+  const nav = $("#journey");
+  nav.hidden = !["new", "control", "results"].includes(view);
+  if (nav.hidden) return;
+  const steps = [["Start", "Choose case and documents", "#new", true],
+    ["Progress", "Follow verification", "#control", !!S.runId],
+    ["Report", "Review findings", "#results", !!S.runId]];
+  fill(nav, h("ol", {}, steps.map(([title, desc, href, enabled], i) => h("li", {},
+    enabled ? h("a", {href, "aria-current": ["new", "control", "results"][i] === view ? "step" : null},
+      h("span", {class: "journey-number", text: i + 1}), h("span", {}, h("b", {text: title}), h("small", {text: desc})))
+      : h("span", {class: "journey-disabled", "aria-disabled": "true"}, h("span", {class: "journey-number", text: i + 1}), h("span", {}, h("b", {text: title}), h("small", {text: desc})))))));
 }
 
 // ------------------------------------------------------------------ NEW RUN
@@ -250,11 +271,17 @@ function buildNew() {
     ...cfg.categories.map((c) => check("focus-" + c, "Category: " + c, "", false)),
   ];
 
-  fill(v, 
+  fill(v,
+    h("header", {class: "page-heading"}, h("p", {class: "eyebrow", text: "EVIDENCE-LED REVIEW"}),
+      h("h1", {text: "Understand the story behind the wealth"}),
+      h("p", {text: "Follow a client's statements through the available evidence, then review what still needs attention."}),
+      h("p", {class: "prototype-note", text: "Research prototype · Synthetic cases and mock registries · The compliance officer makes the decision"})),
     h("div", { class: "panel" },
       h("header", {}, h("div", {}, h("h2", { text: "Client and evidence packet" }),
         h("p", { class: "muted small", text: "Pick a demo case or upload a declaration with payslips, tax notices, bank statements and property papers." })),
-        seg("src", [["case", "Demo case"], ["upload", "My documents"]], "case")),
+        h("div", {class: "source-choices", role: "radiogroup", "aria-label": "Case materials"},
+          [["case", "Use a sample case", "Explore fictional client records and mock registries."], ["upload", "Upload a packet", "Use synthetic PDF or text documents."]].map(([value, title, description]) =>
+            h("label", {class: "source-choice"}, h("input", {type: "radio", name: "src", value, checked: value === "case"}), h("span", {class: "source-icon"}, uiIcon(value === "case" ? "sample" : "upload")), h("span", {}, h("b", {text: title}), h("small", {text: description})), h("span", {class:"source-arrow", "aria-hidden":"true", text:"→"}))))),
       h("div", { style: "display:grid;gap:14px" }, srcCase, srcUpload,
         h("div", { class: "grid2" },
           field("Client name", h("input", { type: "text", id: "client", placeholder: "e.g. Wong Ka Yan" }), "For a demo case, leave blank to use the case's name."),
@@ -305,6 +332,24 @@ function buildNew() {
       h("button", { type: "button", class: "primary", id: "start", on: { click: startRun } }, "Start run")),
   );
 
+  // Keep all existing inputs and handlers, but put infrequent research controls in one disclosure.
+  const children = [...v.children], advanced = h("details", {class: "panel advanced"}, h("summary", {text: "Advanced options · model, scope and controls"}));
+  children.slice(2, -1).forEach((node) => advanced.appendChild(node));
+  const launch = children[children.length - 1];
+  const mode = select("review-mode", [["review", "Review claims, plan and missing evidence"], ["watch", "Run with questions"], ["auto", "Run automatically"], ["full", "Step-by-step review"]], store.get("preset", "review"));
+  const launchPanel = h("section", {class: "panel launch-panel"}, h("div", {}, h("h2", {text: "Ready to begin"}),
+    h("p", {class: "muted", text: "Choose how often the agent should ask for your input. The report is always for human review."}),
+    h("p", {class: "small muted", id: "setup-summary"})),
+    field("Review mode", mode), launch);
+  const demo = h("details", {class: "panel demo-guide"}, h("summary", {text: "See how a synthetic case is reviewed"}),
+    h("p", {class: "muted", text: "Illustrative examples: the actual outcome depends on the selected case and its evidence."}),
+    h("div", {class: "story-grid"}, h("section", {}, h("h4", {text: "1 · Statement"}), h("p", {text: "A client describes employment income or a property purchase."})),
+      h("section", {}, h("h4", {text: "2 · Evidence"}), h("p", {text: "The agent checks available documents and simulated registries."})),
+      h("section", {}, h("h4", {text: "3 · Human review"}), h("p", {text: "The officer sees supported claims, missing information and potential discrepancies."}))));
+  const setupGrid = h("div", {class: "case-setup-grid"}, children[1], launchPanel);
+  v.append(setupGrid, demo, advanced);
+  mode.addEventListener("change", () => { if (PRESETS[mode.value]) applyPreset(mode.value); });
+
   const showCase = () => {
     const c = cfg.cases.find((x) => x.case === $("#case").value);
     if (!c) return;
@@ -319,7 +364,16 @@ function buildNew() {
     const up = segValue("src") === "upload";
     srcCase.hidden = up; srcUpload.hidden = !up;
   }));
-  $("#provider").addEventListener("change", () => { $("#model").placeholder = d.default_models[$("#provider").value] || ""; });
+  const updateSummary = () => { const sources = segValue("src") === "upload" ? "Uploaded synthetic documents; mock registries unavailable" : "Synthetic packet and mock registries"; $("#setup-summary").textContent = `Model: ${$("#provider").value} · ${$("#model").value || "provider default"} · ${sources}`; };
+  $("#provider").addEventListener("change", () => { $("#model").placeholder = d.default_models[$("#provider").value] || ""; updateSummary(); });
+  $("#model").addEventListener("input", updateSummary);
+  document.querySelectorAll('input[name="src"]').forEach(r => r.addEventListener("change", updateSummary));
+  for (const k of Object.keys(FLAG_INFO)) $("#flag-" + k).addEventListener("change", () => {
+    const match = Object.keys(PRESETS).find(p => Object.entries(PRESETS[p]).every(([f, on]) => $("#flag-" + f).checked === on));
+    if (!match && !mode.querySelector('option[value="custom"]')) mode.append(h("option", {value: "custom", text: "Custom review controls"}));
+    mode.value = match || "custom";
+  });
+  updateSummary();
   applyPreset(store.get("preset", "review"));
 }
 
@@ -365,7 +419,7 @@ async function startRun() {
 function buildControl() {
   const v = $("#view-control");
   const filters = [["all", "All"], ["decision", "Decisions"], ["tool", "Tool calls"], ["check", "Checks"], ["reviewer", "Reviewer"], ["model", "Model calls"], ["phase", "Phases"]];
-  fill(v, 
+  fill(v,
     h("div", { id: "ctl-empty", class: "empty", hidden: true }, "No run selected. ",
       h("a", { href: "#new", text: "Start a run" }), " or open one from ", h("a", { href: "#history", text: "History" }), "."),
     h("div", { id: "ctl-body", style: "display:grid;gap:16px" },
@@ -393,6 +447,9 @@ function buildControl() {
           h("div", { class: "feed", id: "feed" }))),
       h("div", { class: "panel" }, h("header", {}, h("h2", { text: "Findings so far" }),
         h("a", { href: "#results", class: "small", text: "Open results" })), h("div", { id: "ctl-findings" }))));
+  const body = $("#ctl-body"), activity = $(".split", body), findings = $("#ctl-findings").parentElement;
+  const details = h("details", {class: "panel activity-disclosure"}, h("summary", {text: "Activity and controls"}), activity);
+  body.append(findings, details);
 }
 
 async function control(action, extra) {
@@ -415,9 +472,13 @@ function renderControl(newEvents) {
   if (!S.runId || !run) return;
   const c = run.counters, ctrl = run.control, active = run.active;
   const phaseIdx = PHASES.findIndex(([p]) => p === run.phase);
+  const currentStage = run.phase === "done" ? 5 : phaseIdx < 0 ? -1 : phaseIdx < 1 ? 0 : phaseIdx < 2 ? 1 : phaseIdx < 3 ? 2 : phaseIdx < 5 ? 3 : 4;
+  const tasks = run.tasks || [], processedTasks = tasks.filter(t => ["done", "unresolved"].includes(t.status)).length;
+  const taskPercent = tasks.length ? Math.round(100 * processedTasks / tasks.length) : null;
   const flags = (ctrl && ctrl.flags) || (run.config.ui && run.config.ui.control) || {};
   const head = $("#ctl-head");
-  fill(head, 
+  const diagnosticsOpen = !!head.querySelector(".run-diagnostics[open]");
+  fill(head,
     h("header", {},
       h("div", {}, h("h2", { text: run.client + (run.client_ref ? " — " + run.client_ref : "") }),
         h("p", { class: "small muted mono", text: `${run.run_id} · system ${run.config.system} · ${run.config.provider}/${run.config.model} · tools ${run.config.tool_transport}` +
@@ -427,11 +488,26 @@ function renderControl(newEvents) {
           : h("button", { type: "button", on: { click: () => control("pause") } }, "Pause")) : null,
         active ? h("button", { type: "button", class: "danger", on: { click: () => control("stop") }, disabled: ctrl && ctrl.stop_requested }, ctrl && ctrl.stop_requested ? "Stopping…" : "Stop") : null,
         !active && run.status !== "done" ? h("button", { type: "button", class: "primary", on: { click: () => resumeRun(run.run_id) } }, "Resume from checkpoint") : null)),
-    h("div", { class: "stepper", style: "margin-bottom:12px" }, PHASES.map(([p, l], i) =>
-      h("span", { class: run.phase === "done" || i < phaseIdx ? "done" : i === phaseIdx ? "now" : "", text: l }))),
+    h("div", { class: "stepper visual-stages" + (active && !(ctrl && (ctrl.paused || ctrl.pending)) ? " processing" : ""), "aria-label": "Verification stages" }, [["Read documents", 0], ["Identify claims", 1], ["Plan checks", 2], ["Check evidence", 3], ["Reconcile and report", 5]].map(([label, first], i, all) => {
+      const end = i + 1 < all.length ? all[i + 1][1] : PHASES.length;
+      const state = run.phase === "done" || phaseIdx >= end ? "done" : phaseIdx >= first && phaseIdx < end ? "now" : "";
+      const available = run.phase === "done" || (phaseIdx >= first && phaseIdx >= 0);
+      const prevStage = i - 1, known = i > 0 ? (currentStage > prevStage ? 100 : currentStage === prevStage && prevStage === 3 ? taskPercent : currentStage < prevStage ? 0 : null) : 0;
+      const from = S.segmentProgress[i] ?? known ?? 0;
+      if (known !== null) S.segmentProgress[i] = known;
+      const unknownActive = known === null && active && !(ctrl && (ctrl.paused || ctrl.pending));
+      const statusText = state === "done" ? "100% · Completed" : state === "now" && i === 3 && taskPercent !== null ? `${taskPercent}% · ${processedTasks}/${tasks.length} tasks processed` : state === "now" ? "In progress" : "Not started";
+      const measuredActive = prevStage === 3 && currentStage === 3 && known !== null && active && !(ctrl && (ctrl.paused || ctrl.pending));
+      return h("button", {type: "button", class: "stage-button " + state + (unknownActive ? " segment-indeterminate" : "") + (measuredActive ? " segment-measured" : ""), style: `--fill:${known ?? 0}%;--from:${from}%`, disabled: !available, "aria-pressed": String(S.stageSelection === i), on: {click: () => { S.stageSelection = i; renderControl([]); $(".stage-button[aria-pressed='true']")?.focus(); }}},
+        h("span", {class: "stage-number", text: state === "done" ? "✓" : i + 1}), h("span", {class: "stage-label", text: label}), h("small", {text: statusText}));
+    })),
+    h("p", {class: "small muted", text: "Select a step for details. Percentages show work processed, including unresolved tasks; additional evidence can add tasks. Other stages have no measurable percentage while running."}),
+    h("div", {class: "activity-inline", id: "activity-summary", "aria-label": "Latest verification activity"}),
+    S.stageSelection !== null ? stageReview(run, S.stageSelection) : null,
+    h("div", {class: "overview-stats progress-stats"}, stat(run.claims.length, "Claims"), stat(run.evidence.length, "Evidence records"), stat(Object.keys(run.findings).length, "Findings")),
     run.error ? h("div", { class: "callout bad small", style: "margin-bottom:12px", text: run.error }) : null,
     run.stop_reason ? h("div", { class: "callout warn small", style: "margin-bottom:12px" }, `Stopped: ${run.stop_reason}. The run is checkpointed; resume continues from the unfinished step.`) : null,
-    h("div", { class: "stats" },
+    h("details", {class: "run-diagnostics", open: diagnosticsOpen}, h("summary", {text: "Run details and review controls"}), h("div", { class: "stats" },
       stat(fmtNum(c.model_calls), "model calls"), stat(fmtNum(c.tool_calls), "tool calls"), stat(fmtNum(c.tool_errors), "tool errors"),
       stat(fmtNum(c.tokens_in) + " / " + fmtNum(c.tokens_out), "tokens in / out"), stat(fmtCost(c.cost_usd), "est. cost"),
       stat(fmtNum(run.claims.length), "claims"), stat(fmtNum(run.evidence.length), "evidence"),
@@ -441,7 +517,7 @@ function renderControl(newEvents) {
       h("div", { class: "small muted", style: "margin-bottom:6px", text: active ? "Controller (applies immediately)" : "Controller settings used by this run" }),
       h("div", { class: "row", style: "gap:14px" }, Object.entries(FLAG_INFO).map(([k, [l]]) => h("label", { class: "check small" },
         h("input", { type: "checkbox", checked: !!flags[k], disabled: !active,
-          on: { change: (e) => control("flags", { flags: { [k]: e.target.checked } }) } }), l)))),
+          on: { change: (e) => control("flags", { flags: { [k]: e.target.checked } }) } }), l))))),
   );
   if (ctrl && ctrl.current && ctrl.current.task_id && active) head.appendChild(h("p", { class: "small muted", style: "margin:10px 0 0" },
     `Now: ${ctrl.current.task_id}` + (ctrl.current.step ? `, decision ${ctrl.current.step}` : "") + (ctrl.paused ? " (paused)" : "")));
@@ -492,6 +568,36 @@ function renderControl(newEvents) {
 
   // findings
   fill($("#ctl-findings"), findingsTable(run, false));
+  renderActivitySummary(run);
+}
+
+function stageReview(run, stage) {
+  const empty = message => h("p", {class: "muted", text: message});
+  const titles = ["Documents read", "Claims identified", "Verification plan", "Evidence checking", "Reconciliation and report"];
+  let content;
+  if (stage === 0) content = run.documents.length ? h("ul", {}, run.documents.map(doc => h("li", {text: doc}))) : empty("No documents have been recorded yet.");
+  else if (stage === 1) content = run.claims.length ? h("ul", {}, run.claims.map(c => h("li", {}, h("b", {text: c.claim_id + " · "}), c.text))) : empty("No claims have been extracted yet.");
+  else if (stage === 2) content = run.tasks.length ? h("ul", {}, run.tasks.map(t => h("li", {}, h("b", {text: t.task_id + " · "}), t.question))) : empty("The verification plan is not available yet.");
+  else if (stage === 3) content = h("div", {}, h("p", {text: `${run.evidence.length} evidence records and ${Object.keys(run.findings).length} findings recorded.`}), run.tasks.length ? h("ul", {}, run.tasks.map(t => h("li", {text: `${t.task_id} · ${t.status}: ${t.question}`}))) : empty("Verification tasks will appear after planning."));
+  else content = run.has_memo ? h("p", {}, "The memo is available. ", h("a", {href: "#results", text: "Open report"})) : empty("The report is not ready. Reconciliation and completion checks may still be in progress.");
+  return h("section", {class: "stage-review"}, h("div", {class: "stage-review-heading"}, h("h3", {text: titles[stage]}),
+    h("button", {type: "button", class: "small", on: {click: () => { S.stageSelection = null; renderControl([]); }}}, "Close details")), content);
+}
+function renderActivitySummary(run) {
+  const panel = $("#activity-summary"); if (!panel) return;
+  const descriptions = {search_documents: "Searching the case documents", parse_document: "Reading a document", lookup_company: "Checking a company record", lookup_property: "Checking a property record", check_consistency: "Comparing the available figures", calc_wealth_timeline: "Calculating the wealth timeline", search_policy: "Checking reference guidance"};
+  const updates = S.events.map(e => {
+    if (e.kind === "phase" && e.task_id) return `Started verification task ${e.task_id}.`;
+    if (e.kind === "tool_call") return `${descriptions[e.tool] || "Checking a recorded source"} · ${e.ok ? "completed" : "unavailable or failed"}${e.task_id ? ` (${e.task_id})` : ""}.`;
+    if (e.kind === "verify") return `${e.task_id}: ${e.ok ? "finding passed the recorded checks" : "finding needs further checks"}.`;
+    if (e.kind === "ask_user") return "The agent requested officer input.";
+    if (e.kind === "plan" && e.tasks) return `Prepared ${e.tasks.length} verification tasks.`;
+    if (e.kind === "stop") return "The run stopped before completion.";
+    return null;
+  }).filter(Boolean).slice(-5).reverse();
+  const latest = updates[0] || "Activity will appear when the run starts.";
+  fill(panel, h("div", {class: "activity-inline-current", role: "status", title: latest}, h("span", {class: "agent-activity-icon", "aria-hidden": "true", text: "✦"}),
+    h("span", {class: "activity-kicker", text: "Agent's work"}), h("span", {class: "activity-message", text: latest})));
 }
 
 function stat(value, label) { return h("div", { class: "stat" }, h("b", { text: value }), h("span", { text: label })); }
@@ -679,7 +785,7 @@ function eventRow(e) {
     case "plan":
       body = e.tasks ? [`Planned ${e.tasks.length} tasks: `, e.tasks.map((t) => `${t.task_id} ${t.skill}`).join(", ")] : [e.message || "", e.claims ? " " + e.claims.join(", ") : ""];
       break;
-    case "decision": body = [h("b", { text: `${e.task_id} · decision ${e.step + 1}: ${e.action} ` }), e.summary || ""]; break;
+    case "decision": body = [h("b", { text: `${e.task_id} · action: ${e.action}` })]; break;
     case "tool_call":
       bad = !e.ok;
       body = [code(`${e.tool}(${JSON.stringify(e.arguments)})`), " → ",
@@ -693,8 +799,7 @@ function eventRow(e) {
     case "format_repair": bad = true; body = [`${e.task_id || e.phase}: malformed output, asking for a repair — ${e.error}`]; break;
     case "model_call":
       body = [h("b", { text: `${e.purpose}${e.task_id ? " " + e.task_id : ""} ` }),
-        h("span", { class: "muted", text: `context ~${fmtNum(e.context_tokens)} tok · in ${fmtNum(e.tokens_in)} / out ${fmtNum(e.tokens_out)} · ${e.latency_ms} ms` }),
-        h("details", {}, h("summary", { text: "model output" }), h("pre", { text: e.output || "" }))];
+        h("span", { class: "muted", text: `context ~${fmtNum(e.context_tokens)} tok · in ${fmtNum(e.tokens_in)} / out ${fmtNum(e.tokens_out)} · ${e.latency_ms} ms` })];
       break;
     case "context": body = [`${e.task_id}: context ~${fmtNum(e.context_tokens)} tokens`, e.compressed_observations ? `, ${e.compressed_observations} observations compressed` : "", e.over_budget ? " (over budget)" : ""]; break;
     case "ask_user": body = [`${e.task_id} asked: “${e.question}” → `, h("b", { text: e.answer === null ? "no answer" : e.answer })]; break;
@@ -730,11 +835,11 @@ function controlText(e) {
 
 // ------------------------------------------------------------------ RESULTS
 function buildResults() {
-  fill($("#view-results"), 
+  fill($("#view-results"),
     h("div", { class: "panel" },
       h("header", {}, h("div", {}, h("h2", { id: "res-title", text: "Results" }), h("p", { class: "small muted mono", id: "res-meta" })),
         h("div", { class: "row", id: "res-downloads" })),
-      h("div", { class: "row", style: "margin-bottom:14px" }, seg("restab", [["memo", "Memo"], ["findings", "Findings"], ["timeline", "Wealth timeline"], ["evidence", "Evidence log"], ["claims", "Claims"]], S.resultsTab)),
+      h("div", { class: "row", style: "margin-bottom:14px" }, seg("restab", [["overview", "Overview"], ["memo", "SoW memo"], ["findings", "Findings"], ["timeline", "Wealth timeline"], ["graph", "Evidence links"], ["evidence", "Evidence log"], ["claims", "Claims"]], S.resultsTab)),
       h("div", { id: "res-remember" }),
       h("div", { id: "res-body" })));
   document.querySelectorAll('input[name="restab"]').forEach((r) => r.addEventListener("change", () => { S.resultsTab = segValue("restab"); renderResults(true); }));
@@ -756,6 +861,8 @@ async function renderResults(force) {
   if (!force && sig === lastResultsSig) return;   // keep expanded rows and scroll position
   lastResultsSig = sig;
   fill($("#res-remember"), run.status === "done" ? rememberPanel(run) : null);
+  if (tab === "overview") { fill(body, caseOverview(run)); return; }
+  if (tab === "graph") { fill(body, evidenceLinks(run)); return; }
   if (tab === "memo") {
     if (!run.has_memo) { fill(body, h("div", { class: "empty", text: "The memo is written in the last phase. Findings so far are on the Findings tab." })); return; }
     try { const b = await api("GET", `/api/runs/${run.run_id}/memo`); fill(body, markdown(b.markdown)); }
@@ -767,9 +874,13 @@ async function renderResults(force) {
       h("button", { type: "button", class: "small", "aria-pressed": String(S.verdictFilter === k), on: { click: () => { S.verdictFilter = k; renderResults(true); } } }, l)));
     fill(body, chips, findingsTable(run, true));
   } else if (tab === "timeline") {
-    fill(body, run.timeline.length ? h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Claim", "Event", "Entity", "Amount", "Status"].map((x) => h("th", { text: x })))),
-      h("tbody", {}, run.timeline.map((t) => h("tr", {}, h("td", { class: "mono", text: t.date }), h("td", { class: "mono", text: t.claim_id }), h("td", { text: t.event }),
-        h("td", { text: t.entity }), h("td", { class: "num", text: t.amount === null ? "" : `${t.currency} ${fmtNum(t.amount)}` }), h("td", {}, verdictPill(t.status)))))))
+    fill(body, run.timeline.length ? h("div", {}, h("h2", {text: "Wealth timeline"}), h("p", {class: "muted", text: "Events recorded in this run. Open a claim to review its cited evidence. Missing information is shown as not recorded."}),
+      h("ol", {class: "timeline-list"}, run.timeline.map(t => h("li", {}, h("b", {text: t.date || "Date not recorded"}),
+        h("div", {}, h("strong", {text: t.event || "Event not recorded"}), h("p", {text: `${t.entity || "Entity not recorded"} · ${t.amount == null ? "Amount not recorded" : `${t.currency || "Currency not recorded"} ${fmtNum(t.amount)}`}`}),
+          h("button", {type: "button", class: "small", on: {click: () => openFinding(t.claim_id)}}, `Review ${t.claim_id}`))))),
+      h("details", {}, h("summary", {text: "View timeline table"}), h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Claim", "Event", "Entity", "Amount", "Status"].map((x) => h("th", { text: x })))),
+      h("tbody", {}, run.timeline.map((t) => h("tr", {}, h("td", { class: "mono", text: t.date || "Not recorded" }), h("td", { class: "mono", text: t.claim_id }), h("td", { text: t.event || "Not recorded" }),
+        h("td", { text: t.entity || "Not recorded" }), h("td", { class: "num", text: t.amount == null ? "Not recorded" : `${t.currency} ${fmtNum(t.amount)}` }), h("td", {}, t.status ? verdictPill(t.status) : "Not assessed"))))))))
       : h("div", { class: "empty", text: "The timeline is built in the reconcile phase." }));
   } else if (tab === "evidence") {
     fill(body, evidenceTable(run.evidence));
@@ -795,7 +906,93 @@ function rememberPanel(run) {
       } } }, "Confirm into client memory")));
 }
 
+function isParked(f) { return f && ["out_of_scope", "removed"].includes(f.task_id); }
+async function openFinding(id) {
+  S.resultsTab = "findings"; S.verdictFilter = "";
+  const tab = document.querySelector('input[name="restab"][value="findings"]'); if (tab) tab.checked = true;
+  await renderResults(true);
+  const card = [...document.querySelectorAll("#res-body .finding-card")].find(el => el.dataset.claimId === id);
+  if (card) { card.open = true; card.scrollIntoView({block: "nearest"}); card.querySelector("summary").focus(); }
+  else toast("This claim has no assessed finding yet.");
+}
+function evidenceDetails(e) {
+  if (!e) return h("p", {class: "muted", text: "The cited record is not available in this snapshot."});
+  const fields = e.fields || {};
+  return h("li", {class: "evidence-item"}, h("div", {}, h("b", {text: e.evidence_id}), " · ", e.source || "Source not recorded", " · ", e.location || e.identifier || "Location not recorded"),
+    h("span", {class: "tag", text: e.synthetic ? "Synthetic / mock" : (e.evidence_type || "Evidence")}),
+    typeof fields.text === "string" && fields.text ? h("details", {}, h("summary", {text: "View available excerpt"}), h("p", {text: fields.text})) : null,
+    ["check_consistency", "calc_wealth_timeline"].includes(e.tool) ? h("details", {}, h("summary", {text: "Calculation record"}), h("pre", {class: "json", text: pretty(fields)})) : null);
+}
 function findingsTable(run, detailed) {
+  const lookup = Object.fromEntries((run.evidence || []).map(e => [e.evidence_id, e]));
+  const rows = (run.claims || []).map(c => [c, (run.findings || {})[c.claim_id]]);
+  const assessed = rows.filter(([, f]) => f && !isParked(f) && (!S.verdictFilter || f.verdict === S.verdictFilter));
+  const groups = ["potential_red_flag", "unresolved", "supported"];
+  const cards = groups.map(status => {
+    const entries = assessed.filter(([, f]) => f.verdict === status);
+    if (!entries.length) return null;
+    return h("section", {class: "finding-group"}, h("h3", {}, VERDICT_LABEL[status], " ", h("span", {class: "count", text: entries.length})),
+      entries.map(([c, f]) => h("details", {class: "finding-card", "data-claim-id": c.claim_id},
+        h("summary", {}, h("span", {class: "finding-id", text: c.claim_id}), h("span", {class: "finding-title", text: c.text}), verdictPill(f.verdict)),
+        h("div", {class: "finding-detail"},
+          h("div", {class: "story-grid"}, h("section", {}, h("h4", {text: "Client says"}), h("p", {text: c.text})),
+            h("section", {}, h("h4", {text: "Records show"}), h("p", {text: f.rationale || "No explanation available."})),
+            h("section", {}, h("h4", {text: "Next step"}), h("p", {text: [...(f.missing_evidence || []), ...(f.open_questions || [])].join("; ") || "Review the finding and its evidence."}))),
+          f.verified ? null : h("p", {class: "callout warn", text: "This finding has not passed the citation and completion gate."}),
+          f.gate_notes && f.gate_notes.length ? h("p", {class: "small", text: "Gate notes: " + f.gate_notes.join("; ")}) : null,
+          f.review && f.review.supports === false ? h("p", {class: "callout warn", text: "The independent reviewer disagrees; review the evidence."}) : null,
+          (f.conflicts || []).length ? h("div", {}, h("h4", {text: "Conflicting information"}), h("ul", {}, f.conflicts.map(x => h("li", {text: x})))) : null,
+          f.numbers && Object.keys(f.numbers).length ? h("div", {}, h("h4", {text: "Computed figures"}), h("pre", {class: "json", text: pretty(f.numbers)})) : null,
+          h("h4", {text: "Evidence cited"}), (f.evidence_ids || []).length ? h("ul", {class: "evidence-list"}, f.evidence_ids.map(id => evidenceDetails(lookup[id]))) : h("p", {class: "muted", text: "No evidence cited."})))));
+  });
+  const unassessed = rows.filter(([, f]) => !f), parked = rows.filter(([, f]) => isParked(f));
+  return h("div", {class: "findings-stack"}, cards,
+    !assessed.length ? h("p", {class: "empty", text: "No assessed findings are available yet."}) : null,
+    !S.verdictFilter && unassessed.length ? h("details", {class: "scope-list"}, h("summary", {text: `${unassessed.length} claim(s) not yet assessed`}), h("ul", {}, unassessed.map(([c]) => h("li", {text: `${c.claim_id}: ${c.text}`})))) : null,
+    !S.verdictFilter && parked.length ? h("details", {class: "scope-list"}, h("summary", {text: `${parked.length} claim(s) out of scope or removed`}), h("ul", {}, parked.map(([c, f]) => h("li", {text: `${c.claim_id}: ${c.text} (${f.task_id === "removed" ? "removed" : "out of scope"})`})))) : null);
+}
+function caseOverview(run) {
+  const findings = Object.values(run.findings || {}).filter(f => !isParked(f));
+  const needs = (run.claims || []).map(c => [c, run.findings[c.claim_id]]).filter(([, f]) => f && !isParked(f) && (f.verdict === "unresolved" || f.verdict === "potential_red_flag"));
+  return h("div", {class: "overview"},
+    h("div", {class: "decision-note"}, h("b", {text: "Human review required"}), h("p", {text: "This research prototype does not approve or reject clients. A discrepancy is a reason to review the evidence, not a finding of misconduct."})),
+    run.status !== "done" ? h("p", {class: "callout warn", text: "This review is not complete. Findings and the memo may change as the run continues."}) : null,
+    h("h2", {text: "Case overview"}), h("div", {class: "overview-stats"}, Object.entries(VERDICT_LABEL).map(([key, label]) => h("div", {class: "overview-stat"}, h("strong", {text: findings.filter(f => f.verdict === key).length}), h("span", {text: label})))),
+    h("section", {}, h("h2", {text: "What needs attention"}), needs.length ? h("ul", {class: "attention-list"}, needs.map(([c, f]) => h("li", {}, verdictPill(f.verdict), h("b", {text: c.text}), h("p", {text: [...(f.missing_evidence || []), ...(f.open_questions || [])].join("; ") || f.rationale || "Review the available evidence."})))) : h("p", {class: "muted", text: findings.length ? "No attention items among assessed claims." : "Findings will appear as the case is reviewed."})),
+    h("details", {class: "glossary"}, h("summary", {text: "What do these terms mean?"}), h("p", {text: "Source of wealth: how a person's overall wealth was built. Evidence: records used to check a statement. Needs more information: the available records are insufficient. Potential discrepancy: cited records appear to conflict and need human review."})),
+    h("p", {class: "small muted", text: "Bundled cases and registry records are synthetic. Check the source label on each evidence record."}));
+}
+function evidenceLinks(run) {
+  const lookup = Object.fromEntries((run.evidence || []).map(e => [e.evidence_id, e]));
+  const claims = run.claims || [];
+  if (!claims.length) return h("section", {class: "evidence-map"}, h("h2", {text: "Case evidence map"}), h("p", {text: "Claims appear after extraction."}));
+  const canvas = h("div", {class: "graph-canvas"}), detail = h("div", {class: "graph-detail", "aria-live": "polite"});
+  const picker = select("graph-claim", claims.map(c => [c.claim_id, `${c.claim_id} · ${c.text}`]), claims[0].claim_id);
+  const draw = () => {
+    const c = claims.find(x => x.claim_id === picker.value), f = run.findings[c.claim_id];
+    const node = (kind, title, subtitle, show) => h("button", {type:"button", class:"graph-node graph-" + kind, "aria-pressed":String(kind === "claim"), on:{click:(event) => { canvas.querySelectorAll(".graph-node").forEach(el => el.setAttribute("aria-pressed", "false")); event.currentTarget.setAttribute("aria-pressed", "true"); show(); }}}, h("small", {text:kind.toUpperCase()}), h("b", {text:title}), h("span", {text:subtitle}));
+    const showClaim = () => fill(detail, h("h3", {text: c.claim_id + " · Client statement"}), h("p", {text:c.text}), h("p", {class:"small muted", text:(c.sources || []).join("; ") || "Source location not recorded."}));
+    const showFinding = () => fill(detail, h("h3", {text:"Finding"}), f ? (isParked(f) ? h("p", {text:"This claim was excluded from the verification plan."}) : verdictPill(f.verdict)) : h("p", {text:"Not assessed yet."}), f ? h("p", {text:f.rationale || "No explanation available."}) : null, f ? h("button", {type:"button", class:"small", on:{click:() => openFinding(c.claim_id)}}, "Open finding") : null);
+    const cited = f && f.evidence_ids || [];
+    fill(canvas,
+      h("div", {class:"graph-column"}, node("client", run.client || "Client", "Made the statement", () => fill(detail, h("h3", {text:"Client"}), h("p", {text:run.client || "Client"}), h("p", {class:"muted", text:"This case contains the selected statement."})))),
+      h("div", {class:"graph-connector", "aria-hidden":"true"}, h("span", {text:"stated →"})),
+      h("div", {class:"graph-column"}, node("claim", c.claim_id, c.text, showClaim), c.entity ? node("entity", c.entity, "Mentioned in statement", () => fill(detail, h("h3", {text:c.entity}), h("p", {text:"This entity is mentioned in the selected statement. This link does not establish ownership or money flow."}), h("p", {class:"small muted", text:(c.sources || []).join("; ")}))) : null),
+      h("div", {class:"graph-connector", "aria-hidden":"true"}, h("span", {text:"cites →"})),
+      h("div", {class:"graph-column graph-sources"}, cited.length ? cited.map(id => { const e = lookup[id]; return node("evidence", id, e ? `${e.source} · ${e.location || e.identifier}` : "Record unavailable", () => fill(detail, h("h3", {text:"Evidence " + id}), h("ul", {class:"evidence-list"}, evidenceDetails(e)))); }) : h("p", {class:"muted", text:"No cited evidence"})),
+      h("div", {class:"graph-connector", "aria-hidden":"true"}, h("span", {text:"informs →"})),
+      h("div", {class:"graph-column"}, node("finding", "Finding", f ? (isParked(f) ? "Excluded from plan" : (VERDICT_LABEL[f.verdict] || f.verdict)) : "Not assessed", showFinding)));
+    showClaim();
+  };
+  picker.addEventListener("change", draw); draw();
+  return h("section", {class:"evidence-map"}, h("h2", {text:"Explore the case evidence"}),
+    h("p", {class:"muted", text:"Choose a statement, then select a node to inspect its source or finding. This map shows recorded citations and mentions; it is not a complete ownership or funds-flow graph."}),
+    field("Choose a statement", picker), h("p", {class:"small muted", text:"Statement → cited evidence → finding. A mention does not establish ownership or a money flow."}), canvas, detail,
+    h("details", {class:"scope-list"}, h("summary", {text:"View evidence as a list"}), claims.map(c => {const f=run.findings[c.claim_id]; return h("section", {class:"graph-list-row"}, h("h3", {text:`${c.claim_id} · ${c.text}`}), h("ul", {class:"evidence-list"}, (f && f.evidence_ids || []).map(id => evidenceDetails(lookup[id]))));})),
+    run.cross_claim_conflicts && run.cross_claim_conflicts.length ? h("details", {class:"scope-list"}, h("summary", {text:`${run.cross_claim_conflicts.length} recorded cross-claim conflict(s)`}), h("pre", {class:"json", text:pretty(run.cross_claim_conflicts)})) : null);
+}
+
+function legacyFindingsTable(run, detailed) {
   const parked = (f) => f.task_id === "out_of_scope" || f.task_id === "removed";
   let rows = run.claims.map((c) => [c, run.findings[c.claim_id]]).filter(([, f]) => f && (!S.verdictFilter || f.verdict === S.verdictFilter))
     .sort((a, b) => parked(a[1]) - parked(b[1]));
@@ -834,9 +1031,9 @@ function findingsTable(run, detailed) {
 
 function evidenceTable(evidence) {
   if (!evidence.length) return h("div", { class: "empty", text: "No evidence retrieved yet." });
-  return h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["ID", "Type", "Source", "Identifier", "Location", "Retrieved"].map((x) => h("th", { text: x })))),
+  return h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["ID", "Type", "Source", "Identifier", "Location", "Retrieved", "Provenance"].map((x) => h("th", { text: x })))),
     h("tbody", {}, evidence.map((e) => h("tr", {}, h("td", { class: "mono", text: e.evidence_id }), h("td", {}, h("span", { class: "tag", text: e.evidence_type })), h("td", { text: e.source }),
-      h("td", { class: "mono", text: e.identifier }), h("td", { class: "small", text: e.location }), h("td", { class: "small", text: e.retrieved_at }))))));
+      h("td", { class: "mono", text: e.identifier }), h("td", { class: "small", text: e.location }), h("td", { class: "small", text: e.retrieved_at }), h("td", {text: e.synthetic ? "Synthetic / mock" : "Not marked synthetic"}))))));
 }
 
 // ------------------------------------------------------------------ HISTORY
@@ -911,7 +1108,7 @@ async function runTool() {
     const r = await api("POST", "/api/tool-check", { tool: $("#tool-name").value, arguments: args, faults: $("#tool-faults").value.trim(),
       case: src });
     $("#tool-meta").textContent = `${r.latency_ms} ms · attempts ${r.attempts}`;
-    fill($("#tool-out"), 
+    fill($("#tool-out"),
       r.observation.ok ? h("div", { class: "callout small", style: "margin-bottom:10px", text: `${r.observation.total} matching record(s); ${r.evidence.length} evidence item(s) registered.` })
         : h("div", { class: "callout bad small", style: "margin-bottom:10px", text: `${r.observation.error_kind}: ${r.observation.error}` }),
       h("pre", { class: "json", text: pretty(r.observation) }));
@@ -960,7 +1157,7 @@ async function saveFile() {
 
 // ------------------------------------------------------------------ EVALUATION
 function buildEval() {
-  fill($("#view-eval"), 
+  fill($("#view-eval"),
     h("div", { class: "panel" },
       h("header", {}, h("div", {}, h("h2", { text: "Evaluation" }), h("p", { class: "small muted", text: "Runs the benchmark cases and counterfactual edits in eval/cases.json through systems A–C and the ablations, then scores them against the gold records." }))),
       h("div", { class: "grid3" },
@@ -1104,6 +1301,7 @@ async function poll() {
   try {
     const run = await api("GET", `/api/runs/${S.runId}`);
     S.run = run;
+    renderJourney((location.hash || "#new").slice(1));
     let fresh = [];
     for (let k = 0; k < 10; k++) {          // drain the trace in pages
       const ev = await api("GET", `/api/runs/${S.runId}/events?after=${S.evNext}`);
@@ -1121,8 +1319,9 @@ async function poll() {
 function renderRunChip() {
   const chip = $("#runchip"), r = S.run;
   if (!r) { fill(chip); return; }
-  fill(chip, h("a", { href: "#control", class: "mono small", text: r.run_id }), statusPill(r.status),
-    r.control && r.control.pending ? h("a", { href: "#control", text: "answer now" }) : null);
+  const waiting = r.control && r.control.pending;
+  fill(chip, h("span", {class:"run-label", text:"CURRENT CASE"}), h("span", {class:"run-client", title:r.client || r.run_id, text:r.client || "Selected case"}),
+    statusPill(r.status), h("a", {href:"#control", class:"run-action", text:waiting ? "Continue review →" : "View progress →", on:{click:() => { if (waiting) setTimeout(() => $("#ctl-pending")?.scrollIntoView({block:"start", behavior:"smooth"}), 50); }}}));
   document.title = (r.control && r.control.pending ? "● " : "") + "SoWScout Console";
 }
 
